@@ -475,8 +475,8 @@
 
     <div id="authStepLogin">
       <h2 style="margin-bottom:12px;">Inloggen</h2>
-      <div class="field"><label style="color:var(--parchment-dim);">E-mail</label><input type="email" id="loginEmail" autocomplete="username"></div>
-      <div class="field"><label style="color:var(--parchment-dim);">Wachtwoord</label><input type="password" id="loginPassword" autocomplete="current-password"></div>
+      <div class="field"><label style="color:var(--parchment-dim);">E-mail</label><input type="email" id="loginEmail" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email"></div>
+      <div class="field"><label style="color:var(--parchment-dim);">Wachtwoord</label><div style="position:relative;"><input type="password" id="loginPassword" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" style="padding-right:84px;"><button type="button" id="btnShowLoginPw" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);border:none;background:rgba(255,255,255,.14);color:var(--parchment);border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;">👁 Toon</button></div></div>
       <button class="btn btn-primary" id="btnDoLogin">Inloggen</button>
       <div style="text-align:center;margin-top:14px;font-size:13px;"><a href="#" id="linkToForgot" style="color:var(--parchment-dim);">Wachtwoord vergeten?</a></div>
       <div style="text-align:center;margin-top:10px;font-size:14px;">Nog geen account? <a href="#" id="linkToRegister" style="color:#e8c37a;">Registreer</a></div>
@@ -1087,6 +1087,7 @@
   document.getElementById('linkToLogin').addEventListener('click', (e) => { e.preventDefault(); showAuthStep('Login'); });
   document.getElementById('linkSignOut').addEventListener('click', async (e) => {
     e.preventDefault();
+    clearOfflineIdentity();
     await sb.auth.signOut();
     currentUser = null; currentGroupId = null; currentGroupName = ''; currentGroupRole = null;
     document.getElementById('loginEmail').value = ''; document.getElementById('loginPassword').value = '';
@@ -1096,13 +1097,28 @@
     document.getElementById('authOverlay').style.display = 'none';
   });
 
+  document.getElementById('btnShowLoginPw').addEventListener('click', () => {
+    const i = document.getElementById('loginPassword'), b = document.getElementById('btnShowLoginPw');
+    const show = i.type === 'password'; i.type = show ? 'text' : 'password'; b.textContent = show ? '🙈 Verberg' : '👁 Toon';
+  });
+  function loginErrorText(err) {
+    const m = String((err && err.message) || err || '');
+    if (/invalid login credentials/i.test(m)) return 'Verkeerd e-mailadres of wachtwoord. Tik op 👁 Toon om te controleren wat je typt, of kies "Wachtwoord vergeten?".';
+    if (/email not confirmed/i.test(m)) return 'Dit e-mailadres is nog niet bevestigd. Open de bevestigingsmail en klik op de link, daarna kan je inloggen.';
+    if (/failed to fetch|network|load failed|timeout/i.test(m) || !navigator.onLine) return 'Geen verbinding met de server. Controleer je internet (wifi of data) en probeer opnieuw.';
+    if (/rate limit|too many/i.test(m)) return 'Te veel pogingen na elkaar. Wacht enkele minuten en probeer opnieuw.';
+    return 'Inloggen mislukt: ' + m;
+  }
   document.getElementById('btnDoLogin').addEventListener('click', async () => {
-    const email = document.getElementById('loginEmail').value.trim();
+    const email = document.getElementById('loginEmail').value.trim().toLowerCase();
     const password = document.getElementById('loginPassword').value;
     if (!email || !password) { authMsg('Vul e-mail en wachtwoord in'); return; }
     authMsg('Bezig met inloggen…');
-    const { data, error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) { authMsg(error.message); return; }
+    let res;
+    try { res = await sb.auth.signInWithPassword({ email, password }); }
+    catch (ex) { authMsg(loginErrorText(ex)); return; }
+    const { data, error } = res;
+    if (error) { authMsg(loginErrorText(error)); return; }
     currentUser = data.user;
     await loadMyGroups();
   });
@@ -1227,6 +1243,30 @@
 
   // autoEnter=true (standaard bij inloggen): sla het keuzescherm over als er 0 of 1 groep is.
   // autoEnter=false (via het account-menu): toon altijd de volledige lijst, ook bij 1 groep.
+  // ---- Offline toegang: onthoud wie er ingelogd was en welke jachtgebieden die persoon heeft ----
+  function saveOfflineIdentity(u) {
+    try { if (u && u.id) localStorage.setItem('jlb_offline_user', JSON.stringify({ id: u.id, email: u.email || '', name: (u.user_metadata && u.user_metadata.display_name) || '' })); } catch (e) {}
+  }
+  function clearOfflineIdentity() {
+    try { localStorage.removeItem('jlb_offline_user'); localStorage.removeItem('jlb_cache_groups'); } catch (e) {}
+  }
+  function tryEnterFromCache() {
+    let groups = [];
+    try { groups = JSON.parse(localStorage.getItem('jlb_cache_groups') || '[]'); } catch (e) {}
+    if (!groups.length) return false;
+    const last = localStorage.getItem('jlb_lastGroupId');
+    const pick = groups.find(g => g.id === last) || groups[0];
+    enterGroup(pick.id, pick.name, pick.role);
+    toast('Offline gestart — alles wordt gesynchroniseerd zodra er verbinding is', 5000);
+    return true;
+  }
+  function tryOfflineStart() {
+    let ident = null;
+    try { ident = JSON.parse(localStorage.getItem('jlb_offline_user') || 'null'); } catch (e) {}
+    if (!ident || !ident.id) return false;
+    currentUser = { id: ident.id, email: ident.email, user_metadata: { display_name: ident.name } };
+    return tryEnterFromCache();
+  }
   async function loadMyGroups(autoEnter) {
     if (autoEnter === undefined) autoEnter = true;
 
@@ -1251,7 +1291,15 @@
       .from('group_members')
       .select('role, groups ( id, name, invite_code )')
       .eq('user_id', currentUser.id);
-    if (error) { authMsg('Kon jachtgebieden niet laden: ' + error.message); return; }
+    if (error) {
+      // Geen verbinding? Dan met de onthouden jachtgebieden verder werken i.p.v. vast te zitten op het inlogscherm.
+      if (autoEnter && tryEnterFromCache()) return;
+      authMsg('Kon jachtgebieden niet laden: ' + error.message); return;
+    }
+    try {
+      saveOfflineIdentity(currentUser);
+      localStorage.setItem('jlb_cache_groups', JSON.stringify((data || []).filter(r => r.groups).map(r => ({ id: r.groups.id, name: r.groups.name, role: r.role }))));
+    } catch (e) {}
 
     if (autoEnter && (!data || data.length === 0)) {
       authMsg('Jouw omgeving klaarzetten…');
@@ -1616,7 +1664,7 @@
   window.addEventListener('online', () => syncAllStores());
   window.addEventListener('offline', () => updateSyncStatusUi());
   /* ---------- App-versie, offline-opslag (service worker) en "Ververs de app" ---------- */
-  const APP_VERSION = '2026-10-11-m'; // gelijk houden met VERSION in sw.js
+  const APP_VERSION = '2026-10-20-b'; // gelijk houden met VERSION in sw.js
   (function(){ const el = document.getElementById('appVersionText'); if (el) el.textContent = APP_VERSION; })();
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').then(reg => { try { reg.update(); } catch (e) {} }).catch(e => console.warn('sw', e));
@@ -1920,6 +1968,7 @@
       id: gb.id, group_id: currentGroupId, name: gb.name, locked: !!gb.locked,
       zones: gb.zones || null, created_by: currentUser ? currentUser.id : null
     }));
+    try { await idbPut('settings', { key: 'cache_gebieden_' + currentGroupId, value: jachtgebieden }); } catch (e) {}
     const { error } = await sb.from('jachtgebieden').upsert(rows);
     if (error) toast('Kon jachtgebied niet bewaren: ' + error.message);
   }
@@ -2129,8 +2178,16 @@
   async function loadBoundary() {
     if (!currentGroupId) return;
     const { data, error } = await sb.from('jachtgebieden').select('*').eq('group_id', currentGroupId).order('created_at');
-    if (error) { toast('Kon jachtgebieden niet laden: ' + error.message); jachtgebieden = []; }
-    else jachtgebieden = (data || []).map(r => ({ id: r.id, name: r.name, locked: !!r.locked, zones: r.zones || null }));
+    if (error) {
+      // Offline: gebruik de laatst bekende grenzen i.p.v. een nieuw (leeg) jachtgebied aan te maken.
+      let cached = null;
+      try { const rec = await idbGet('settings', 'cache_gebieden_' + currentGroupId); cached = rec && rec.value; } catch (e) {}
+      if (cached && cached.length) { jachtgebieden = cached; toast('Offline: laatst opgeslagen jachtgebied gebruikt', 3500); }
+      else { toast('Kon jachtgebieden niet laden: ' + error.message); return; }
+    } else {
+      jachtgebieden = (data || []).map(r => ({ id: r.id, name: r.name, locked: !!r.locked, zones: r.zones || null }));
+      try { if (jachtgebieden.length) await idbPut('settings', { key: 'cache_gebieden_' + currentGroupId, value: jachtgebieden }); } catch (e) {}
+    }
 
     if (jachtgebieden.length === 0) {
       const g = { id: genGebiedId(), name: currentGroupName || 'Jachtgebied 1', zones: null, locked: false };
@@ -4995,9 +5052,15 @@
     // de PASSWORD_RECOVERY-listener dit af en tonen we het normale scherm niet.
     if (window.location.hash.indexOf('type=recovery') !== -1) return;
     try {
-      const { data } = await sb.auth.getSession();
+      let res = null, netErr = false;
+      try { res = await sb.auth.getSession(); } catch (e) { netErr = true; }
+      if (res && res.error && /fetch|network|load failed|timeout|offline/i.test(String(res.error.message || ''))) netErr = true;
+      const data = res && res.data;
+      // Geen bereik: met de onthouden aanmelding verder werken (ook zonder internet kan je registreren).
+      if (!(data && data.session) && (netErr || !navigator.onLine) && tryOfflineStart()) return;
       if (data && data.session) {
         currentUser = data.session.user;
+        saveOfflineIdentity(currentUser);
         const pendingCode = getPendingInvite();
         if (pendingCode) {
           const useThisAccount = await appConfirm(
@@ -5017,6 +5080,7 @@
         showAuthStep('Login');
       }
     } catch (e) {
+      if (tryOfflineStart()) return;
       authMsg('Kon geen verbinding maken met de cloud — controleer je internetverbinding.');
       showAuthStep('Login');
     }
