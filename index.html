@@ -1664,7 +1664,7 @@
   window.addEventListener('online', () => syncAllStores());
   window.addEventListener('offline', () => updateSyncStatusUi());
   /* ---------- App-versie, offline-opslag (service worker) en "Ververs de app" ---------- */
-  const APP_VERSION = '2026-10-20-b'; // gelijk houden met VERSION in sw.js
+  const APP_VERSION = '2026-10-25-a'; // gelijk houden met VERSION in sw.js
   (function(){ const el = document.getElementById('appVersionText'); if (el) el.textContent = APP_VERSION; })();
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').then(reg => { try { reg.update(); } catch (e) {} }).catch(e => console.warn('sw', e));
@@ -3610,7 +3610,14 @@
     if (m[sp]) return m[sp];
     const trimmed = String(sp || '').trim();
     const key = Object.keys(m).find(k => k.toLowerCase() === trimmed.toLowerCase());
-    return key ? m[key] : '📍';
+    if (key) return m[key];
+    // Ook soorten met een andere naam (Wilde eend, Canadagans, Houtduif...) herkennen op trefwoord.
+    const t = trimmed.toLowerCase();
+    const kw = [['zwijn','🐗'],['hert','🦌'],['ree','🦌'],['vos','🦊'],['konijn','🐇'],['haas','🐇'],
+      ['eend','🦆'],['gans','🪿'],['duif','🕊️'],['fazant','🐦'],['patrijs','🐦'],['kwartel','🐦'],['snip','🐦'],
+      ['kraai','🐦'],['ekster','🐦'],['gaai','🐦'],['kauw','🐦'],['raaf','🐦'],['vogel','🐦']];
+    const hit = kw.find(x => t.includes(x[0]));
+    return hit ? hit[1] : '📍';
   }
 
   /* ---------- Eigen soort-iconen (witte silhouetten, 24x24) ---------- */
