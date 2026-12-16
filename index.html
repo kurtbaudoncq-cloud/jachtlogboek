@@ -1651,7 +1651,7 @@
         subtype: r.subtype || null,
         lat: r.lat, lng: r.lng, accuracy: r.accuracy, insideBoundary: r.inside_boundary, timestamp: r.ts,
         updated_at: r.updated_at, _dirty: false }),
-      addToMap: (rec) => addEntryMarker(rec),
+      addToMap: (rec) => { if (window.__movingId === rec.id) return; addEntryMarker(rec); },
       removeFromMap: (rec) => { if (entryMarkers[rec.id]) { map.removeLayer(entryMarkers[rec.id]); delete entryMarkers[rec.id]; } }
     },
     markers: {
@@ -1660,7 +1660,7 @@
         lat: m.lat, lng: m.lng, ts: m.timestamp, updated_at: m.updated_at, created_by: currentUser ? currentUser.id : null }),
       fromRow: (r) => ({ id: r.id, gebied_id: r.gebied_id, type: r.type, note: r.note || '',
         lat: r.lat, lng: r.lng, timestamp: r.ts, updated_at: r.updated_at, _dirty: false }),
-      addToMap: (rec) => addMarkerMarker(rec),
+      addToMap: (rec) => { if (window.__movingId === rec.id) return; addMarkerMarker(rec); },
       removeFromMap: (rec) => { if (markerMarkers[rec.id]) { map.removeLayer(markerMarkers[rec.id]); delete markerMarkers[rec.id]; } }
     },
     tracks: {
@@ -1784,7 +1784,7 @@
   window.addEventListener('online', () => syncAllStores());
   window.addEventListener('offline', () => updateSyncStatusUi());
   /* ---------- App-versie, offline-opslag (service worker) en "Ververs de app" ---------- */
-  const APP_VERSION = '2026-12-16-a'; // gelijk houden met VERSION in sw.js
+  const APP_VERSION = '2026-12-16-b'; // gelijk houden met VERSION in sw.js
   (function(){ const el = document.getElementById('appVersionText'); if (el) el.textContent = APP_VERSION; })();
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').then(reg => { try { reg.update(); } catch (e) {} }).catch(e => console.warn('sw', e));
@@ -3885,6 +3885,7 @@
     if (pop && pop.style.display === 'block' && !ev.target.closest('#yearPop') && !ev.target.closest('#btnYear') && !ev.target.closest('.chip')) pop.style.display = 'none';
   });
   function addEntryMarker(entry) {
+    if (entryMarkers[entry.id]) { try { map.removeLayer(entryMarkers[entry.id]); } catch (e) {} delete entryMarkers[entry.id]; }
     const col = yearColor(entryYear(entry));
     const subtypeSym = entry.subtype ? subtypeSymbol(entry.subtype) : '';
     const badgeHtml = subtypeSym
@@ -4018,7 +4019,7 @@
     if (markerMarkers[id]) { markerMarkers[id].closePopup(); map.removeLayer(markerMarkers[id]); delete markerMarkers[id]; }
     closeAllSheets();
     moveKind = 'marker';
-    moveEntryTargetId = id;
+    moveEntryTargetId = id; window.__movingId = id;
     const dragIcon = L.divIcon({
       html: '<div style="width:26px;height:26px;border-radius:50%;background:#1e6fd9;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);"></div>',
       className:'', iconSize:[26,26], iconAnchor:[13,13]
@@ -4030,6 +4031,7 @@
     const en = entries.find(e => e.id === id);
     if (!en) return;
     moveKind = 'entry';
+    window.__movingId = id;
     if (entryMarkers[id]) { entryMarkers[id].closePopup(); map.removeLayer(entryMarkers[id]); delete entryMarkers[id]; }
     closeAllSheets();
     moveEntryTargetId = id;
@@ -4055,7 +4057,7 @@
       toast('Positie aangepast');
       syncAllStores();
     }
-    moveEntryTempMarker = null; moveEntryTargetId = null;
+    moveEntryTempMarker = null; moveEntryTargetId = null; window.__movingId = null;
     if (en) { if (isMarker) addMarkerMarker(en); else addEntryMarker(en); }
     moveKind = 'entry';
   }
@@ -4637,6 +4639,7 @@
   function markerTypeInfo(key) { return allMarkerTypes().find(m => m.key === key) || MARKER_TYPES[MARKER_TYPES.length-1]; }
 
   function addMarkerMarker(mrk) {
+    if (markerMarkers[mrk.id]) { try { map.removeLayer(markerMarkers[mrk.id]); } catch (e) {} delete markerMarkers[mrk.id]; }
     const info = markerTypeInfo(mrk.type);
     const icon = L.divIcon({
       html: '<div style="background:#fff;border:2px solid #3f5c3f;box-shadow:0 1px 4px rgba(0,0,0,.35);width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#3f5c3f;"><span style="width:16px;height:16px;display:block;">' + info.svg + '</span></div>',
